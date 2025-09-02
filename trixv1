@@ -1,0 +1,89 @@
+// This Pine Script™ code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © cryptoRobotFr
+
+//@version=5
+strategy("Trix Strategy V2", overlay=true, default_qty_type=strategy.percent_of_equity, default_qty_value=99, initial_capital=1000, commission_type=strategy.commission.percent, commission_value=0.07)
+
+// Global
+src = input(title='Source', defval=close)
+
+// Long MA
+long_ma_length = input.int(defval=200, title='Long MA length', group="Long MA")
+long_ma_type = input.string(defval='SMA', title='Long MA type', options=['EMA', 'SMA'], group="Long MA")
+
+//TRIX
+trix_length = input.int(defval=8, title='TRIX length', group="TRIX")
+trix_type = input.string(defval='SMA', title='TRIX type', options=['EMA', 'SMA'], group="TRIX")
+trix_signa_length = input.int(defval=15, title='TRIX Signal length', group="TRIX")
+trix_signal_type = input.string(defval='SMA', title='TRIX Signal type', options=['EMA', 'SMA'], group="TRIX")
+
+use_longs = input.bool(true, 'Long Positions', group = "Backtest") 
+use_short = input.bool(false, 'Short Positions', group = "Backtest")
+start_date = input.time(timestamp("01 Jan 2017"), "Start date", group="Backtest")
+end_date = input.time(timestamp("01 Jan 2025"), "End Date", group="Backtest")
+
+triple_ema = ta.ema(ta.ema(ta.ema(src, trix_length), trix_length), trix_length)
+triple_sma = ta.sma(ta.sma(ta.sma(src, trix_length), trix_length), trix_length)
+triple_ma = trix_type == 'SMA' ? triple_sma : triple_ema
+trix = 1 * ta.roc(triple_ma, 1)
+
+signal_ema = ta.ema(trix, trix_signa_length)
+signal_sma = ta.sma(trix, trix_signa_length)
+signal_ma = trix_signal_type == 'SMA' ? signal_sma : signal_ema
+signal = signal_ma
+
+hist = trix - signal
+
+long_ema = ta.ema(src, long_ma_length)
+long_sma = ta.sma(src, long_ma_length)
+long_ma = long_ma_type == 'SMA' ? long_sma : long_ema
+
+in_date_range = (time >= start_date) and (time < end_date)
+
+if in_date_range
+    if use_longs
+        open_long = hist > 0 and close > long_ma and strategy.position_size == 0
+        // open_long = close > triple_ma and close > long_ma and strategy.position_size == 0
+        if open_long
+            strategy.entry('long', strategy.long)
+        if hist < 0
+            strategy.close('long')
+
+    
+    if use_short
+        open_short = hist < 0 and close < long_ma and strategy.position_size == 0
+        
+        if open_short
+            strategy.entry('short', strategy.short)
+        if hist > 0
+            strategy.close('short')
+
+
+triple_ma_line = plot(triple_ma, color=color.new(#57008a, 0), linewidth=1, title='Triple MA')
+long_ma_line = plot(long_ma, color=#18aac4, linewidth=2, title='Long MA')
+trix_line = plot((hist/1+1)*triple_ma, color=#df0606, linewidth=1, title='Trix Hist')
+fill_color = hist < 0 ? #df06067e : #40af3183
+fill(triple_ma_line, trix_line, color=fill_color)
+
+
+
+strategy_pnl = strategy.netprofit + strategy.openprofit
+bnh_strategy_pnl_pcnt = (strategy_pnl / strategy.initial_capital) * 100
+
+float bnh_start_bar = na
+bnh_start_bar := na(bnh_start_bar[1]) or in_date_range != true? close : bnh_start_bar[1]
+float bnl_buy_hold_equity = na
+bnl_buy_hold_equity :=  in_date_range == true ? ((close - bnh_start_bar)/bnh_start_bar) * 100 : bnl_buy_hold_equity[1]
+
+bnh_vs_diff = bnh_strategy_pnl_pcnt - bnl_buy_hold_equity
+bnh_diff_color = bnh_vs_diff > 0 ? color.new(color.green, in_date_range ? 60 : 100) : color.new(color.red, in_date_range ? 60 : 100)
+
+var Table = table.new(position.top_right, columns = 2, rows = 4, border_width = 1, bgcolor = color.black, border_color = color.gray)
+table.cell(table_id = Table, column = 0, row = 0, text_color=(bnh_strategy_pnl_pcnt>bnl_buy_hold_equity)?color.gray:color.green, text_size = size.normal, text = "Buy & hold profit")
+table.cell(table_id = Table, column = 1, row = 0, text_color=(bnh_strategy_pnl_pcnt>bnl_buy_hold_equity)?color.gray:color.green, text_size = size.normal, text = str.tostring(bnl_buy_hold_equity, '#.##') + ' %')
+table.cell(table_id = Table, column = 0, row = 1, text_color=(bnh_strategy_pnl_pcnt<bnl_buy_hold_equity)?color.gray:color.green, text_size = size.normal, text = "Strategy profit")
+table.cell(table_id = Table, column = 1, row = 1, text_color=(bnh_strategy_pnl_pcnt<bnl_buy_hold_equity)?color.gray:color.green, text_size = size.normal, text = str.tostring(bnh_strategy_pnl_pcnt, '#.##') + ' %')
+table.cell(table_id = Table, column = 0, row = 2, text_color=color.yellow, text_size = size.normal, text = "Winrate")
+table.cell(table_id = Table, column = 1, row = 2, text_color=color.yellow, text_size = size.normal, text = str.tostring(strategy.wintrades/strategy.closedtrades*100, '#.##') + ' %')
+table.cell(table_id = Table, column = 0, row = 3, text_color=color.yellow, text_size = size.normal, text = "First Trade")
+table.cell(table_id = Table, column = 1, row = 3, text_color=color.yellow, text_size = size.normal, text = str.format("{0,date,yyyy/MM/dd}", strategy.closedtrades.entry_time(0)))
